@@ -8,6 +8,21 @@ printf '%s\n' "$PASSPHRASE" | onetime-dil dil-create --label "ThinkPad Paket" --
 onetime-dil dil-list | dil-revoke <id> | dil-gc
 ```
 
+## Install (systemd)
+On the app host (Debian/Ubuntu; run as root from the repository root):
+
+```sh
+sudo sh deploy/install-dil.sh                # user, /opt/onetime-dil, config, wrapper, unit
+sudoedit /etc/onetime-dil/dil.toml           # base_url, bind, trusted_proxies
+sudo systemctl start onetime-dil
+systemctl is-active onetime-dil              # -> active
+```
+
+`install-dil.sh` is idempotent and never overwrites `/etc/onetime-dil/dil.toml`. Add the
+reverse-proxy router from `deploy/traefik-dil.example.yaml`; the service binds only to the
+private proxy interface. Re-running the script upgrades the code and restarts the service.
+The installed `/usr/local/bin/onetime-dil` wrapper runs the CLI as `onetime-dil`.
+
 ## Security model
 - **Token:** 256-bit random. Only `sha256(token)` is stored, and it names the metadata file and the blob directory.
 - **Passphrase:** stored as an scrypt hash (n=2^15, r=8, random salt) and compared in constant time. The 3rd wrong attempt in total burns the link. Verification and the counter update run under one lock, so parallel guesses are serialized.

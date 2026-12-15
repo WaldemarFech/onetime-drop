@@ -1,6 +1,6 @@
 # CrowdSec for onetime-class.service (the class container) -> Traefik bouncer (the Traefik container)
 
-Plan + config only. No live changes.
+Config + rollout notes.
 
 ## Context
 
@@ -8,24 +8,29 @@ Plan + config only. No live changes.
 - It writes one line per security event to stderr/journald:
   `classdrop event=<bad-password|locked|rate-limited|denied-peer> ip=<client ip>`
 - CrowdSec LAPI + Traefik bouncer run in the Traefik container (Traefik host).
-- Goal: brute-force / credential-stuffing protection on theTraefik entry point.
+- Goal: brute-force / credential-stuffing protection at the Traefik entry point.
 - Config files in this repo:
   - `deploy/crowdsec-class-acquis.yaml` — journald acquisition.
   - `deploy/crowdsec-class-bad-password.yaml` — leaky scenario.
-  - Parser below (inline) — extracts `ip=` into `evt.Meta.source_ip`.
+  - `deploy/crowdsec-class-parse.yaml` — s01 parser, matches `classdrop event=` lines,
+    sets `Meta.log_type=classdrop` and extracts `ip=` into `evt.Meta.source_ip`.
   - Whitelist below (inline) — WireGuard `192.0.2.0/24`.
+- **Edge enforcement behind a tunnel/Cloudflare:** a firewall bouncer on the app or Traefik
+  host only sees the tunnel's local peer (`cloudflared`), not the real client. Use a
+  Traefik-native CrowdSec bouncer (middleware/plugin) that checks `X-Forwarded-For`; see
+  [`crowdsec-traefik-bouncer.md`](crowdsec-traefik-bouncer.md).
 
 ## Option (a) — CrowdSec agent in the class container, journald acquisition, registered to LAPI in the Traefik container [RECOMMENDED]
 
 Install `crowdsec` (agent-only, no local LAPI) in the class container:
 
-1. Point it at the the Traefik container LAPI (`/etc/crowdsec/config.yaml`: `url: http://<traefik-ip>:8080/`, `login/password` from `cscli machines add` on the Traefik container).
+1. Point it at the Traefik container LAPI (`/etc/crowdsec/config.yaml`: `url: http://<traefik-ip>:8080/`, `login/password` from `cscli machines add` on the Traefik container).
 2. Install `deploy/crowdsec-class-acquis.yaml` as e.g. `/etc/crowdsec/acquis.d/classdrop.yaml`.
-3. Install the s01-parse parser below as e.g. `/etc/crowdsec/parsers/s01-parse/classdrop-parse.yaml`.
+3. Install `deploy/crowdsec-class-parse.yaml` as e.g. `/etc/crowdsec/parsers/s01-parse/classdrop-parse.yaml`.
 4. Install `deploy/crowdsec-class-bad-password.yaml` as e.g. `/etc/crowdsec/scenarios/class-bad-password.yaml`.
 5. Install the whitelist below.
-6. `systemctl restart crowdsec`; verify with `cscli explain --log "classdrop event=bad-password ip=1.2.3.4" --type classdrop` and `cscli lapi status`.
-7. Decisions (ban 10m on 20 hits / 30s leak) are created in the the Traefik container LAPI, where the Traefik bouncer is already subscribed, so the attacker IP is blocked at the edge.
+6. `systemctl restart crowdsec`; verify with `cscli explain --log "classdrop event=bad-password ip=1.2.3.4" --type classdrop`, `cscli explain --log "Dec 15 17:09:27 host python3[123]: classdrop event=bad-password ip=1.2.3.4" --type syslog` and `cscli lapi status`.
+7. Decisions (ban 10m on 20 hits / 30s leak) are created in the Traefik container LAPI, where the Traefik bouncer is already subscribed, so the attacker IP is blocked at the edge.
 
 Pros:
 
@@ -99,25 +104,32 @@ labels:
 
 Only `bad-password` and `locked` trigger this scenario. `rate-limited` / `denied-peer` are logged but intentionally not counted (avoid double-counting app-level throttles).
 
-## Minimal s01-parse parser (inline, install alongside the scenario)
+## s01-parse parser (`deploy/crowdsec-class-parse.yaml`)
 
-A parser is used instead of grok-in-scenario so the IP is extracted once into `evt.Meta.source_ip` and the scenario can `groupby` it. Install as `parsers/s01-parse/classdrop-parse.yaml`:
+CrowdSec 1.8 notes:
+- At `s01-parse`, `evt.Meta.log_type` is not populated yet (acquisition `labels` land in
+  `evt.Line.Labels`); filtering on it in the parser silently drops every line. The parser
+  filters on `evt.Line.Raw` instead, which works for both the syslog-prefixed lines emitted
+  by `journalctl --follow` and the message-only line used by `cscli explain`.
+- `statics` sets `Meta.log_type = classdrop` so the scenario above can select the stream,
+  and extracts `Meta.source_ip` from the ` ip=` field without needing a grok node.
+
+Install as `parsers/s01-parse/classdrop-parse.yaml`:
 
 ```yaml
-filter: "evt.Meta.log_type == 'classdrop'"
+filter: "evt.Line.Raw contains 'classdrop event='"
 name: s01-parse/classdrop-parse
 description: "Parse onetime-class classdrop lines: classdrop event=<ev> ip=<ip>"
 onsuccess: next_stage
-nodes:
-  - grok:
-      pattern: "classdrop event=%{WORD:classdrop_event} ip=%{IP:source_ip}"
-      apply_on: Line.Raw
 statics:
+  - meta: log_type
+    value: classdrop
   - meta: source_ip
-    expression: "evt.Parsed.source_ip"
+    expression: "evt.Line.Raw contains ' ip=' ? TrimSpace(Split(evt.Line.Raw, ' ip=')[1]) : ''"
 ```
 
-Result: `evt.Parsed.classdrop_event` in `{bad-password, locked, rate-limited, denied-peer}`, `evt.Meta.source_ip` = client IP, grouped by the scenario above. No separate grok in the scenario itself.
+Result: `evt.Meta.log_type = classdrop`, `evt.Meta.source_ip` = client IP, and the raw line
+keeps `event=<name>` for the scenario filter above.
 
 ## Whitelist: WireGuard 192.0.2.0/24
 
@@ -134,23 +146,24 @@ whitelist:
 
 Alternatively via `cscli decisions` / LAPI whitelist for `custom/class-bad-password`. Verify WG SSH/admin traffic with `cscli explain` still parses as `whitelisted`.
 
-## Validation (plan-time)
+## Validation
 
 ```bash
 python -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('deploy/crowdsec-class-*.yaml')]; print('YAML OK')"
 crowdsec -t -c /etc/crowdsec/config.yaml
 cscli explain --log "classdrop event=bad-password ip=203.0.113.7" --type classdrop
+cscli explain --log "Dec 15 17:09:27 host python3[123]: classdrop event=bad-password ip=203.0.113.7" --type syslog
 cscli scenarios list
 curl -s http://127.0.0.1:8080/v1/decisions -H "Authorization: Bearer <bouncer-key>" | head
 journalctl -u onetime-class.service -o cat | head
 ```
 
-Expected: `classdrop event=bad-password ip=203.0.113.7` parses with `Meta.source_ip=203.0.113.7`; 20 such lines in a 30s leak window yields a 10m ban visible in Traefik bouncer logs; `192.0.2.x` never banned.
+Expected: both log shapes parse with `Meta.source_ip=203.0.113.7` and `Meta.log_type=classdrop`; 20 such lines in a 30s leak window yields a 10m ban visible in the Traefik bouncer; `192.0.2.x` never banned.
 
 ## Rollout checklist (for operator, not executed here)
 
 1. On the Traefik container: `cscli machines add classdrop-example --auto` (save token).
-2. On the class container: install `crowdsec` agent-only, register to the Traefik container LAPI, copy the three files above.
+2. On the class container: install `crowdsec` agent-only, register to the Traefik container LAPI, copy `crowdsec-class-acquis.yaml`, `crowdsec-class-parse.yaml`, `crowdsec-class-bad-password.yaml`, and the whitelist above.
 3. `systemctl enable --now crowdsec; cscli lapi status`.
-4. Generate test line via `systemd-cat -t onetime-class echo "classdrop event=bad-password ip=203.0.113.7"` (lab only), confirm `cscli decisions list`.
-5. Confirm Traefik bouncer blocks the test IP, then delete the test decision.
+4. In a lab, trigger the class-drop threshold (e.g. 20 wrong passphrases in 30s via a test class), confirm `cscli decisions list`, and remove the test decision afterwards. Do not install `systemd-cat` test lines into production.
+5. Confirm the Traefik bouncer blocks the test IP, then delete the test decision.

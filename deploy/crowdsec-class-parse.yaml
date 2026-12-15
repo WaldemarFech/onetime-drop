@@ -1,0 +1,14 @@
+# /etc/crowdsec/parsers/s01-parse/classdrop-parse.yaml
+# Parses journald lines from onetime-class.service (journalctl --follow uses the syslog format):
+#   Dec 15 17:09:27 host python3[1723585]: classdrop event=bad-password ip=203.0.113.7
+# Also works with the message-only line used by `cscli explain --type classdrop`.
+# Line.Raw is inspected instead of Meta.log_type: at s01-parse that meta field is not set yet.
+filter: "evt.Line.Raw contains 'classdrop event='"
+name: s01-parse/classdrop-parse
+description: "Parse onetime-class classdrop lines: classdrop event=<ev> ip=<ip>"
+onsuccess: next_stage
+statics:
+  - meta: log_type
+    value: classdrop
+  - meta: source_ip
+    expression: "evt.Line.Raw contains ' ip=' ? TrimSpace(Split(evt.Line.Raw, ' ip=')[1]) : ''"

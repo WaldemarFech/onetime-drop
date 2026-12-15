@@ -1,15 +1,26 @@
 # Traefik dynamic config: class drop-in + gallery on the existing drop host (see docs/CLASSDROP.md).
 # Public routes (no SSO) match ONLY the strict path shapes; /admin/klassen goes through Authelia 2FA.
-# Reuses drop-hsts / drop-identity-scrub / drop-backend-proof from drop.yaml (same file provider).
-# Client IP: Traefik appends the peer to X-Forwarded-For; the app trusts only the proxy and reads the last hop.
+# Reuses drop-hsts / drop-scrub / drop-auth / drop-proof from deploy/traefik.example.yaml
+# (same file provider; adapt the names if your base config uses different ones).
+#
+# entryPoints includes web for a TLS-terminating tunnel (e.g. Cloudflare Tunnel -> http://<traefik>:80)
+# and websecure for direct TLS with Let's Encrypt. If web is exposed to the Internet directly, configure
+# an HTTP->HTTPS redirect on the web entryPoint or remove it from these routers.
+# Client IP: with TLS behind a tunnel, set forwardedHeaders.notAppendXForwardedFor: true on web so
+# Traefik preserves the real client IP in X-Forwarded-For; the app trusts the proxy and reads the last hop.
 http:
   routers:
+    # Public route shapes (match onetime_drop/classdrop/server.py exactly):
+    #   /<code>, /<code>/unlock, /<code>/upload
+    #   /g/<slug>, /g/<slug>/unlock, /g/<slug>/m, /g/<slug>/c/<id> (comments),
+    #   /g/<slug>/v/<id> (PDF view), /g/<slug>/f/<id>, /g/<slug>/t/<id>
+    # Feed polling has its own router/rate limit below.
     class-public:
-      rule: "Host(`drop.example.com`) && !Path(`/admin`) && (PathRegexp(`^/[a-z0-9]{3,8}(/(unlock|upload))?$`) || PathRegexp(`^/g/[a-z0-9-]{3,24}(/(unlock|m|[ftcv]/[0-9a-f]{16}))?$`))"
+      rule: "Host(`drop.example.com`) && !PathPrefix(`/admin`) && (PathRegexp(`^/[a-z0-9]{3,8}(/(unlock|upload))?$`) || PathRegexp(`^/g/[a-z0-9-]{3,24}(/(unlock|m|c/[0-9a-f]{16}|[ftv]/[0-9a-f]{16}))?$`))"
       priority: 1000
-      entryPoints: [websecure]
+      entryPoints: [web, websecure]
       service: class-web
-      middlewares: [drop-hsts, drop-identity-scrub, class-ratelimit, class-body]
+      middlewares: [drop-hsts, drop-scrub, class-ratelimit, class-body]
       observability:
         accessLogs: false   # gallery URLs carry tokens
       tls:
@@ -18,9 +29,9 @@ http:
       # gallery live-update polling: one NAT'ed school class = many requests from one IP -> own, larger limit
       rule: "Host(`drop.example.com`) && PathRegexp(`^/g/[a-z0-9-]{3,24}/feed$`)"
       priority: 1100
-      entryPoints: [websecure]
+      entryPoints: [web, websecure]
       service: class-web
-      middlewares: [drop-hsts, drop-identity-scrub, class-feed-ratelimit]
+      middlewares: [drop-hsts, drop-scrub, class-feed-ratelimit]
       observability:
         accessLogs: false
       tls:
@@ -28,9 +39,9 @@ http:
     class-admin:
       rule: "Host(`drop.example.com`) && PathPrefix(`/admin/klassen`)"
       priority: 1000
-      entryPoints: [websecure]
+      entryPoints: [web, websecure]
       service: class-web
-      middlewares: [drop-hsts, drop-identity-scrub, class-admin-ratelimit, hive-forward-auth@file, drop-backend-proof, class-body]
+      middlewares: [drop-hsts, drop-scrub, class-admin-ratelimit, drop-auth, drop-proof, class-body]
       observability:
         accessLogs: false
       tls:

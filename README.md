@@ -254,6 +254,10 @@ shell. It runs as its own listener (`python -m onetime_drop.dil dil-serve`, unit
 `onetime-dil.service`, user `onetime-dil`) on a private address behind the reverse proxy, for
 recipients who cannot sign in through your SSO. The SSO-protected service above is not touched.
 
+Install on the app host with `sudo sh deploy/install-dil.sh`, set `base_url`, `bind` and
+`trusted_proxies` in `/etc/onetime-dil/dil.toml`, then start `onetime-dil.service` (see
+[`docs/DIL.md`](docs/DIL.md)). The script is idempotent and never overwrites an existing config.
+
 ```
 printf '%s\n' "$PASSPHRASE" | onetime-dil dil-create --label "ThinkPad Paket" --passphrase-stdin \
     --file a.zip --file b.txt --ttl 2h --max-downloads 8      # -> https://dil.example.com/d/<token>
@@ -272,9 +276,10 @@ onetime-dil dil-list | dil-revoke <id> | dil-gc
   Secure, SameSite=Strict, path-scoped, max 15 minutes.
 - **Abuse limits:** 20 requests/min/IP (IPv6 per /64), 600/min global, configurable in-flight
   cap; deploy example adds Traefik rate limits and a CrowdSec scenario for brute-force bursts.
-- **Files:** `docs/DIL.md`, `deploy/dil.example.toml`, `deploy/onetime-dil.service`,
-  `deploy/onetime-dil-wrapper.sh`, `deploy/traefik-dil.example.yaml`,
-  `deploy/crowdsec-dil-abuse.yaml`.
+- **Files:** `docs/DIL.md`, `deploy/dil.example.toml`, `deploy/install-dil.sh`,
+  `deploy/onetime-dil.service`, `deploy/onetime-dil-wrapper.sh`,
+  `deploy/traefik-dil.example.yaml`, `deploy/crowdsec-dil-abuse.yaml`,
+  `deploy/crowdsec-traefik-bouncer.md`.
 - **No end-to-end encryption.** TLS ends at the proxy and the files sit in plain form on the
   service host until they burn - never use DIL-lite for real secrets; use the SSO-protected
   reveal links for those.
@@ -285,6 +290,11 @@ Collect files from a whole group with a short code, then look at them together i
 The public upload page is reachable without SSO (code + optional password), everything
 administrative behind your forward auth. Style and security model follow `onetime_drop.dil/`:
 stdlib `http.server`, one identical 404, no path logging.
+
+Install on the drop host with `sudo sh deploy/install-class.sh`, edit `/etc/onetime-class/class.toml`
+(`base_url`, `bind`, `trusted_proxies`, `admin_users`, optional `lapi_file`), and add the router
+from `deploy/traefik-class.example.yaml` (details in [`docs/CLASSDROP.md`](docs/CLASSDROP.md)).
+The script is idempotent and never overwrites existing config or key files.
 
 - **Upload:** `/<code>` (3-8 chars, short link, e.g. `/7bkunst`) for photos, PDFs and Office
   documents; images are shrunk, oriented by EXIF and re-encoded **without metadata** (EXIF/XMP
@@ -301,8 +311,9 @@ stdlib `http.server`, one identical 404, no path logging.
   (`lapi_file`), enforced by the Traefik bouncer.
 - **Files:** `docs/CLASSDROP.md`, `deploy/class.example.toml`, `deploy/install-class.sh`,
   `deploy/onetime-class.service`, `deploy/traefik-class.example.yaml`,
-  `deploy/crowdsec-class-acquis.yaml`, `deploy/crowdsec-class-bad-password.yaml`,
-  `deploy/crowdsec-class.md`.
+  `deploy/crowdsec-class-acquis.yaml`, `deploy/crowdsec-class-parse.yaml`,
+  `deploy/crowdsec-class-bad-password.yaml`, `deploy/crowdsec-class.md`,
+  `deploy/crowdsec-traefik-bouncer.md`.
 
 ## Security model
 

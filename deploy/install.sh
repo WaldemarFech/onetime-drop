@@ -6,9 +6,14 @@ apt-get install -y -qq python3 python3-cryptography openssh-client >/dev/null
 id onetime-drop >/dev/null 2>&1 || useradd --system --home-dir /var/lib/onetime-drop \
   --no-create-home --shell /usr/sbin/nologin onetime-drop
 install -d -m 755 /opt/onetime-drop/onetime_drop
+for d in dil classdrop recipes vendor; do
+  install -d -m 755 "/opt/onetime-drop/onetime_drop/$d"
+done
 install -m 644 onetime_drop/*.py /opt/onetime-drop/onetime_drop/
-install -d -m 755 /opt/onetime-drop/onetime_drop/recipes
+install -m 644 onetime_drop/dil/*.py /opt/onetime-drop/onetime_drop/dil/
+install -m 644 onetime_drop/classdrop/*.py onetime_drop/classdrop/*.js /opt/onetime-drop/onetime_drop/classdrop/
 install -m 644 onetime_drop/recipes/*.py /opt/onetime-drop/onetime_drop/recipes/
+install -m 644 onetime_drop/vendor/* /opt/onetime-drop/onetime_drop/vendor/
 chmod 755 /opt/onetime-drop/onetime_drop/askpass.py   # SSH_ASKPASS helper for action links
 install -d -m 750 -o root -g onetime-drop /etc/onetime-drop
 install -d -m 700 -o onetime-drop -g onetime-drop /var/lib/onetime-drop

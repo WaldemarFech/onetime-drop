@@ -1,11 +1,16 @@
 # Public DIL router: NO forward-auth. Protection = token + passphrase (3 tries) + TTL + caps,
-# Traefik rate limit + in-flight cap, CrowdSec bouncer (entrypoint-wide) + local/dil-abuse scenario.
+# Traefik rate limit + in-flight cap, CrowdSec bouncer + local/dil-abuse scenario.
 # Access log stays ON for this router so CrowdSec can see 403/404/429 bursts (see README).
+#
+# entryPoints includes web for a TLS-terminating tunnel (e.g. Cloudflare Tunnel -> http://<traefik>:80)
+# and websecure for direct TLS with Let's Encrypt. If web is exposed directly, configure an
+# HTTP->HTTPS redirect on the web entryPoint or remove it from this router.
+# Attach the CrowdSec bouncer middleware to every router (see deploy/crowdsec-traefik-bouncer.md).
 http:
   routers:
     dil:
       rule: "Host(`dil.example.com`)"
-      entryPoints: [websecure]
+      entryPoints: [web, websecure]
       service: dil-web
       middlewares: [dil-hsts, dil-ratelimit, dil-inflight, dil-scrub]
       tls:

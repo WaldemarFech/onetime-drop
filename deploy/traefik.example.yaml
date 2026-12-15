@@ -2,11 +2,16 @@
 #  1. scrub client-supplied identity/proof headers (so nobody can forge Remote-User)
 #  2. forward-auth (Authelia here; any forward-auth server that sets Remote-User works)
 #  3. strip the session cookie and add the shared backend secret
+#
+# entryPoints includes web for a TLS-terminating tunnel (e.g. Cloudflare Tunnel -> http://<traefik>:80)
+# and websecure for direct TLS with Let's Encrypt. If web is exposed directly, configure an
+# HTTP->HTTPS redirect on the web entryPoint or remove it from this router.
+# For CrowdSec enforcement behind a tunnel see deploy/crowdsec-traefik-bouncer.md.
 http:
   routers:
     drop:
       rule: "Host(`drop.example.com`)"
-      entryPoints: [websecure]
+      entryPoints: [web, websecure]
       service: drop
       middlewares: [drop-hsts, drop-scrub, drop-auth, drop-proof]   # hsts first: also covers auth redirects
       observability:
